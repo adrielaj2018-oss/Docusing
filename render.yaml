@@ -1,5 +1,4 @@
-# Render Blueprint — DEMOSTRACIÓN GRATUITA
-# IMPORTANTE: filesystem efímero. No usar con documentos reales.
+# DOCUSING — Render Free para demostración. No usar para documentos reales.
 services:
   - type: web
     name: gestion-documental-rrhh-demo
@@ -10,15 +9,15 @@ services:
     startCommand: gunicorn --workers 1 --threads 4 --timeout 120 app:app
     healthCheckPath: /health
     envVars:
-      - key: AORIX_SIGN_DATA
+      - key: DOCUSING_DATA_DIR
         value: /tmp/Gestion_Documental_RRHH_DEMO
-      - key: AORIX_SECRET_KEY
+      - key: DOCUSING_SECRET_KEY
         generateValue: true
-      - key: AORIX_ADMIN_USER
+      - key: DOCUSING_ADMIN_USER
         value: admin
-      - key: AORIX_ADMIN_PASSWORD
-        sync: false
-      - key: AORIX_DEMO_MODE
+      - key: DOCUSING_ADMIN_PASSWORD
+        value: admin123
+      - key: DOCUSING_DEMO_MODE
         value: "1"
       - key: MAX_UPLOAD_MB
         value: "10"

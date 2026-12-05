@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""GESTIÓN DOCUMENTAL RRHH - gestor de documentos y firmas electrónicas.
+"""DOCUSING - gestor de documentos y firmas electrónicas.
 
 MVP de referencia inspirado en flujos de firma electrónica. Requiere despliegue
 seguro (HTTPS, base de datos/almacenamiento gestionados y proveedor de identidad)
@@ -19,7 +19,15 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import fitz  # PyMuPDF
 
 APP_DIR = Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get('AORIX_SIGN_DATA', '/var/data/Gestion_Documental_RRHH' if os.environ.get('RENDER') else APP_DIR / 'Gestion_Documental_RRHH_Data')).resolve()
+
+def env_value(primary, legacy=None, default=None):
+    value = os.environ.get(primary)
+    if value is None and legacy:
+        value = os.environ.get(legacy)
+    return value if value is not None else default
+
+DEMO_MODE = env_value('DOCUSING_DEMO_MODE', 'AORIX_DEMO_MODE', '0') == '1'
+DATA_DIR = Path(env_value('DOCUSING_DATA_DIR', 'AORIX_SIGN_DATA', '/tmp/Docusing_Demo_Data' if os.environ.get('RENDER') else APP_DIR / 'Docusing_Data')).resolve()
 UPLOAD_DIR = DATA_DIR / 'documentos'
 SIGNED_DIR = DATA_DIR / 'firmados'
 TEMPLATE_DIR = DATA_DIR / 'plantillas'
@@ -27,10 +35,10 @@ for folder in (DATA_DIR, UPLOAD_DIR, SIGNED_DIR, TEMPLATE_DIR): folder.mkdir(par
 DB_PATH = DATA_DIR / 'gestion_documental_rrhh.db'
 MAX_MB = int(os.environ.get('MAX_UPLOAD_MB', '25'))
 ALLOWED = {'.pdf'}
-APP_SECRET = os.environ.get('AORIX_SECRET_KEY') or os.environ.get('SECRET_KEY') or secrets.token_hex(32)
-ADMIN_USER = os.environ.get('AORIX_ADMIN_USER', 'admin')
-ADMIN_PASSWORD = os.environ.get('AORIX_ADMIN_PASSWORD') or secrets.token_urlsafe(14)
-PUBLIC_BASE_URL = os.environ.get('AORIX_PUBLIC_URL', '').rstrip('/')
+APP_SECRET = env_value('DOCUSING_SECRET_KEY', 'AORIX_SECRET_KEY') or os.environ.get('SECRET_KEY') or secrets.token_hex(32)
+ADMIN_USER = env_value('DOCUSING_ADMIN_USER', 'AORIX_ADMIN_USER', 'admin')
+ADMIN_PASSWORD = env_value('DOCUSING_ADMIN_PASSWORD', 'AORIX_ADMIN_PASSWORD') or ('admin123' if DEMO_MODE else secrets.token_urlsafe(18))
+PUBLIC_BASE_URL = (env_value('DOCUSING_PUBLIC_URL', 'AORIX_PUBLIC_URL', '') or '').rstrip('/')
 
 app = Flask(__name__)
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
@@ -38,30 +46,51 @@ app.secret_key = APP_SECRET
 app.config['MAX_CONTENT_LENGTH'] = MAX_MB * 1024 * 1024
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
-app.config['SESSION_COOKIE_SECURE'] = (os.environ.get('AORIX_HTTPS', '0') == '1' or bool(os.environ.get('RENDER')))
+app.config['SESSION_COOKIE_SECURE'] = (env_value('DOCUSING_HTTPS', 'AORIX_HTTPS', '0') == '1' or bool(os.environ.get('RENDER')))
 
 
 def public_base_url():
     """Use configured URL, or infer HTTPS host from Render's proxied request."""
     return PUBLIC_BASE_URL or request.url_root.rstrip('/')
 
-CSS = '''
-:root{--navy:#0b2744;--blue:#123c62;--pale:#eaf1f8;--green:#198754;--red:#c0392b;--ink:#172b3f;--muted:#64748b}
-*{box-sizing:border-box}body{margin:0;background:#f4f7fb;color:var(--ink);font:15px Arial,sans-serif}
-header{background:var(--navy);color:white;padding:22px 3.5%;display:flex;justify-content:space-between;align-items:center;gap:20px}
-.brand{font-size:25px;font-weight:800;letter-spacing:.3px}.brand small{display:block;font-size:12px;color:#a8d9c0;margin-top:6px;font-weight:600}
-.subnav{background:#edf2f7;padding:10px 3.5%;display:flex;gap:8px;flex-wrap:wrap}.subnav a{font-size:13px}nav{background:#dce8f4;padding:12px 3.5%;display:flex;gap:8px;flex-wrap:wrap}nav a,.btn{border:0;border-radius:6px;background:white;color:#12324f;padding:10px 15px;text-decoration:none;font-weight:700;cursor:pointer;display:inline-block}nav a:hover,.btn:hover{background:#d9e8f6}
-main{max-width:1500px;margin:24px auto;padding:0 22px}.welcome{font-size:24px;font-weight:700;margin:8px 0 20px}.cards{display:grid;grid-template-columns:repeat(4,minmax(150px,1fr));gap:15px;margin:18px 0}.card,.panel{background:white;border:1px solid #e2e8f0;border-radius:12px;padding:18px;box-shadow:0 2px 8px #0b27440b}.metric{font-size:30px;font-weight:800;margin-top:8px}.muted{color:var(--muted)}.panel{margin:18px 0}.panel h2{margin:0 0 16px;font-size:19px}
-input,select,textarea{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:6px;font:inherit;margin:5px 0 12px}label{font-weight:700;font-size:13px}textarea{min-height:90px}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:15px}.btn.primary{background:var(--navy);color:white}.btn.green{background:var(--green);color:white}.btn.red{background:#fff0ef;color:var(--red)}table{width:100%;border-collapse:collapse;background:white}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid #e5eaf0;font-size:13px}th{background:#f0f5fa;color:#30465b}.pill{border-radius:30px;padding:5px 9px;background:#e8eef5;font-size:11px;font-weight:800}.pill.done{background:#e4f5eb;color:#167345}.pill.pending{background:#fff3d9;color:#936300}.pill.rejected{background:#fde8e7;color:#ae3028}.flash{padding:12px 15px;border-radius:7px;background:#e6f4eb;margin:12px 0}.error{background:#fde8e7}.footer{padding:20px;text-align:center;color:#718096;font-size:12px}
-.signbox{max-width:850px;margin:30px auto;padding:24px;background:white;border-radius:12px}.signature{border:2px dashed #9aabba;border-radius:8px;width:100%;height:180px;touch-action:none;background:#fff}.actions{display:flex;gap:8px;flex-wrap:wrap}.small{font-size:12px}.danger{color:#a12d27}.notice{background:#fff8e6;border-left:4px solid #e1a72b;padding:12px;margin:14px 0}
-@media(max-width:800px){.cards{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}main{padding:0 12px}table{display:block;overflow-x:auto}}
+CSS = r'''
+:root{--green-950:#123b29;--green-900:#174b34;--green-800:#1d6040;--green-700:#26754b;--green-600:#328658;--green-100:#e6f2e9;--green-50:#f3f8f4;--ink:#20342a;--muted:#718078;--line:#dce7df;--surface:#fff;--canvas:#f5f8f5;--red:#b83c35;--amber:#9a6a12;--shadow:0 8px 24px rgba(24,67,44,.07);--radius:14px}
+*{box-sizing:border-box}html{min-height:100%;background:var(--canvas)}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Arial,sans-serif}a{color:var(--green-700);text-decoration:none}a:hover{color:var(--green-950)}
+.topbar{height:76px;background:#fff;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;padding:0 28px;gap:18px;position:sticky;top:0;z-index:30}.brand{display:flex;align-items:center;gap:12px;color:var(--green-950);font-size:20px;font-weight:850;letter-spacing:.3px;line-height:1.1}.brand:hover{color:var(--green-950)}.brand small{display:block;font-size:10px;letter-spacing:1.35px;color:#738178;font-weight:750;margin-top:6px}.brand-mark{width:42px;height:42px;border-radius:12px;background:var(--green-800);display:grid;place-items:center;color:#fff;box-shadow:0 4px 12px #1d60402a}.brand-mark svg{width:25px;height:25px}.header-actions{display:flex;align-items:center;gap:14px;color:#607067;font-size:13px}.header-actions a{font-weight:750;color:var(--green-800)}.header-actions .logout{color:var(--green-800)}
+.app-layout{display:flex;min-height:calc(100vh - 76px)}.sidebar{width:252px;flex:0 0 252px;background:#fff;border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;gap:5px}.sidebar-label{font-size:10px;letter-spacing:1.4px;font-weight:850;color:#98a59d;padding:7px 12px 10px}.sidebar a{display:flex;align-items:center;gap:12px;padding:11px 12px;border-radius:10px;color:#526158;font-weight:650;font-size:13px;transition:.15s ease}.sidebar a:hover{background:var(--green-50);color:var(--green-800)}.sidebar a.active{background:var(--green-100);color:var(--green-900);font-weight:800}.sidebar a svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}.sidebar-sep{height:1px;background:var(--line);margin:10px 8px}.sidebar-foot{margin-top:auto;padding:12px;color:#91a097;font-size:11px}.workspace{min-width:0;flex:1;padding:28px clamp(16px,3vw,42px) 50px}main{max-width:1480px;margin:0 auto;padding:0}.public-main{max-width:100%;padding:0 18px}
+.welcome{font-size:26px;line-height:1.2;font-weight:820;letter-spacing:-.5px;margin:4px 0 20px;color:var(--green-950)}.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:18px 0 22px}.card,.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:19px;box-shadow:var(--shadow)}.card{color:#65736a;font-size:13px;font-weight:700}.metric{font-size:32px;font-weight:850;line-height:1.1;margin-top:9px;color:var(--green-900)}.panel{margin:18px 0}.panel h2{margin:0 0 16px;font-size:18px;color:var(--green-950);letter-spacing:-.2px}.muted{color:var(--muted)}.toolbar,.actions{display:flex;gap:9px;flex-wrap:wrap;align-items:center}.toolbar{margin-bottom:16px}
+input,select,textarea{width:100%;padding:12px 13px;border:1px solid #ccd9d0;border-radius:9px;font:inherit;color:var(--ink);background:#fff;margin:6px 0 14px;min-height:44px;outline:none;transition:border .15s,box-shadow .15s}input:focus,select:focus,textarea:focus{border-color:var(--green-600);box-shadow:0 0 0 3px #3286581c}input[type=file]{padding:9px;background:#fbfdfb}input[type=checkbox],input[type=radio]{width:auto;min-height:0;margin-right:7px}label{display:block;font-weight:750;font-size:12px;color:#405248;letter-spacing:.1px}textarea{min-height:100px;resize:vertical}.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.btn{border:1px solid var(--line);border-radius:9px;background:#fff;color:var(--green-900);padding:10px 15px;text-decoration:none;font-weight:750;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;font:inherit;font-size:13px}.btn:hover{background:var(--green-50);color:var(--green-950);border-color:#b9d0c0}.btn.primary,.btn.green{background:var(--green-800);border-color:var(--green-800);color:#fff}.btn.primary:hover,.btn.green:hover{background:var(--green-950);color:#fff}.btn.red{background:#fff6f5;border-color:#f1d5d2;color:var(--red)}
+table{width:100%;border-collapse:separate;border-spacing:0;background:white;border:1px solid var(--line);border-radius:11px;overflow:hidden}th,td{text-align:left;padding:13px 12px;border-bottom:1px solid #eaf0eb;font-size:13px;vertical-align:middle}th{background:#f4f8f4;color:#516158;font-size:11px;text-transform:uppercase;letter-spacing:.55px;font-weight:850}tr:last-child td{border-bottom:0}tbody tr:hover{background:#fbfdfb}.pill{display:inline-flex;align-items:center;border-radius:30px;padding:5px 10px;background:#edf2ee;color:#526158;font-size:10px;font-weight:850;letter-spacing:.25px}.pill.done{background:#e3f3e8;color:#17633c}.pill.pending{background:#fff4dc;color:#8a620d}.pill.rejected{background:#fdebea;color:#a3312c}
+.flash{padding:13px 15px;border-radius:10px;background:#e8f5eb;color:#1b6840;border:1px solid #cfe7d5;margin:12px 0}.error{background:#fff0ef;color:#a52f29;border-color:#f1d2cf}.footer{padding:26px;text-align:center;color:#89968e;font-size:11px}.signbox{max-width:850px;margin:28px auto;padding:26px;background:white;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow)}.signature{border:2px dashed #9bb9a4;border-radius:10px;width:100%;height:180px;touch-action:none;background:#fff}.small{font-size:12px}.danger{color:#a12d27}.notice{background:#fff9e9;border:1px solid #f1e2b8;border-left:4px solid #d5a32e;padding:13px 15px;border-radius:8px;margin:14px 0}.notice.small{font-size:12px}
+.demo-banner{background:#fff5d9;color:#71520d;border-bottom:1px solid #f0dfac;padding:10px 22px;font-weight:750;font-size:12px;text-align:center}.login-screen{min-height:calc(100vh - 76px);display:flex;align-items:center;justify-content:center;padding:30px 18px 54px;background:radial-gradient(circle at 50% 0%,#e6f2e9 0,#f5f8f5 48%,#f5f8f5 100%)}.login-card{width:min(100%,440px);background:#fff;border:1px solid var(--line);border-radius:22px;overflow:hidden;box-shadow:0 18px 55px rgba(18,59,41,.13)}.login-head{background:var(--green-800);color:#fff;padding:30px 28px 27px;text-align:center}.login-logo{width:76px;height:76px;border-radius:50%;margin:0 auto 15px;background:#fff;color:var(--green-800);display:grid;place-items:center;border:5px solid #c2d96c;box-shadow:0 5px 15px #123b2930}.login-logo svg{width:38px;height:38px}.login-head .eyebrow{font-size:10px;letter-spacing:1.7px;font-weight:850;color:#dcefe2}.login-head h1{font-size:20px;margin:8px 0 5px;letter-spacing:.2px}.login-head p{margin:0;color:#e2f0e6;font-size:12px}.login-content{padding:27px 30px 25px}.login-content h2{font-size:22px;margin:0 0 4px;color:var(--green-950)}.login-content>p{font-size:13px;color:var(--muted);margin:0 0 22px}.login-content .btn{width:100%;margin-top:3px;min-height:48px;font-size:14px}.login-help{text-align:center;color:#849188;font-size:11px;margin-top:17px}.login-input{position:relative}.login-input svg{position:absolute;left:13px;top:18px;width:17px;height:17px;stroke:#829188;fill:none;stroke-width:1.8}.login-input input{padding-left:40px;min-height:48px}.login-demo{font-size:11px;color:#64736a;background:#f4f8f4;border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin-top:15px}
+@media(max-width:1000px){.sidebar{width:220px;flex-basis:220px}.cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.topbar{height:66px;padding:0 15px}.brand{font-size:17px}.brand-mark{width:38px;height:38px}.header-actions{font-size:11px}.app-layout{display:block}.sidebar{width:100%;height:auto;flex-direction:row;align-items:center;overflow-x:auto;white-space:nowrap;padding:9px 10px;border-right:0;border-bottom:1px solid var(--line);position:sticky;top:66px;z-index:20;scrollbar-width:thin}.sidebar-label,.sidebar-sep,.sidebar-foot{display:none}.sidebar a{flex:0 0 auto;padding:9px 11px;font-size:12px}.sidebar a svg{width:16px;height:16px}.workspace{padding:20px 13px 35px}.welcome{font-size:22px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card,.panel{padding:15px;border-radius:12px}.metric{font-size:27px}.grid2{grid-template-columns:1fr;gap:0}table{display:block;overflow-x:auto;white-space:nowrap}th,td{padding:11px 10px}.signbox{margin:14px auto;padding:18px}.login-screen{min-height:calc(100dvh - 66px);padding:18px 12px 30px;align-items:center}.login-card{border-radius:18px}.login-head{padding:25px 20px 22px}.login-content{padding:23px 20px}.login-content h2{font-size:21px}.demo-banner{font-size:11px;padding:9px 12px}}
+@media(max-width:390px){.brand small{font-size:8px}.header-actions{gap:5px}.cards{grid-template-columns:1fr 1fr}.login-head h1{font-size:18px}.login-content{padding:20px 16px}}
+
 '''
 
-BASE = '''<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title }} | GESTIÓN DOCUMENTAL RRHH</title><style>''' + CSS + '''</style></head><body>
-<header><div class="brand">GESTIÓN DOCUMENTAL RRHH <small>GESTIÓN DE DOCUMENTOS Y FIRMAS</small></div><div>{{ header_right|safe }}</div></header>
-{% if nav %}<nav><a href="{{ url_for('dashboard') }}">Panel principal</a><a href="{{ url_for('new_envelope') }}">Enviar a firmar</a><a href="{{ url_for('templates_page') }}">Plantillas</a><a href="{{ url_for('audit_page') }}">Auditoría</a><a href="{{ url_for('folders_page') }}">Carpetas</a><a href="{{ url_for('organizations_page') }}">Organizaciones</a><a href="{{ url_for('workflows_page') }}">Flujos</a><a href="{{ url_for('bulk_page') }}">Envío masivo</a><a href="{{ url_for('powerforms_page') }}">PowerForms</a><a href="{{ url_for('perspectives_page') }}">Perspectivas</a><a href="{{ url_for('settings_page') }}">Administración</a></nav>{% endif %}
-{% if demo_mode %}<div style="background:#fff3cd;color:#664d03;padding:12px 3.5%;font-weight:700">MODO DEMOSTRACIÓN GRATUITA: no cargues contratos ni datos reales. Los archivos y registros pueden perderse al reiniciar o desplegar.</div>{% endif %}
-<main>{% with messages=get_flashed_messages(with_categories=true) %}{% for cat,msg in messages %}<div class="flash {{ 'error' if cat=='error' else '' }}">{{ msg }}</div>{% endfor %}{% endwith %}{{ body|safe }}</main><div class="footer">GESTIÓN DOCUMENTAL RRHH · Prototipo de gestión de firma electrónica · Proteja sus credenciales y documentos</div></body></html>'''
+BASE = r'''<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#1d6040"><title>{{ title }} | DOCUSING</title><style>{{ css }}</style></head><body>
+<header class="topbar"><a class="brand" href="{{ url_for('dashboard') if nav else url_for('login') }}"><span class="brand-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M14 3.5v4h4M9 13l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>DOCUSING<small>GESTIÓN DOCUMENTAL RR. HH.</small></span></a><div class="header-actions">{{ header_right|safe }}</div></header>
+{% if demo_mode %}<div class="demo-banner">MODO DEMOSTRACIÓN GRATUITA: utiliza únicamente datos ficticios. El almacenamiento gratuito puede perder archivos y registros al reiniciar o desplegar.</div>{% endif %}
+{% if nav %}<div class="app-layout"><aside class="sidebar"><div class="sidebar-label">GESTIÓN DOCUMENTAL</div>
+<a class="{{ 'active' if request.endpoint=='dashboard' else '' }}" href="{{ url_for('dashboard') }}"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Acuerdos</a>
+<a class="{{ 'active' if request.endpoint=='new_envelope' else '' }}" href="{{ url_for('new_envelope') }}"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Crear / enviar</a>
+<a class="{{ 'active' if request.endpoint=='templates_page' else '' }}" href="{{ url_for('templates_page') }}"><svg viewBox="0 0 24 24"><path d="M7 3h8l4 4v14H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M15 3v5h4M8 13h8M8 17h8"/></svg>Plantillas</a>
+<a class="{{ 'active' if request.endpoint=='bulk_page' else '' }}" href="{{ url_for('bulk_page') }}"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h16M4 15h10M4 20h10"/><path d="m17 17 2 2 3-4"/></svg>Envío masivo</a>
+<a class="{{ 'active' if request.endpoint=='powerforms_page' else '' }}" href="{{ url_for('powerforms_page') }}"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h5M8 16h8"/></svg>PowerForms</a>
+<div class="sidebar-sep"></div><div class="sidebar-label">ORGANIZACIÓN</div>
+<a class="{{ 'active' if request.endpoint=='folders_page' else '' }}" href="{{ url_for('folders_page') }}"><svg viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>Carpetas</a>
+<a class="{{ 'active' if request.endpoint=='organizations_page' else '' }}" href="{{ url_for('organizations_page') }}"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M17 14a5 5 0 0 1 4 5"/></svg>Empresas</a>
+<a class="{{ 'active' if request.endpoint=='workflows_page' else '' }}" href="{{ url_for('workflows_page') }}"><svg viewBox="0 0 24 24"><circle cx="5" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 5h5a3 3 0 0 1 3 3v8a3 3 0 0 0 3 3"/></svg>Flujos de firma</a>
+<div class="sidebar-sep"></div><div class="sidebar-label">CONTROL Y REPORTES</div>
+<a class="{{ 'active' if request.endpoint=='perspectives_page' else '' }}" href="{{ url_for('perspectives_page') }}"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h17"/><path d="m7 15 4-4 3 2 5-7"/></svg>Perspectivas</a>
+<a class="{{ 'active' if request.endpoint=='audit_page' else '' }}" href="{{ url_for('audit_page') }}"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>Auditoría</a>
+<a class="{{ 'active' if request.endpoint=='deleted_page' else '' }}" href="{{ url_for('deleted_page') }}"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></svg>Papelera</a>
+<a class="{{ 'active' if request.endpoint=='settings_page' else '' }}" href="{{ url_for('settings_page') }}"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19 13 2 1-2 4-2-1-2 1v2H9v-2l-2-1-2 1-2-4 2-1v-2l-2-1 2-4 2 1 2-1V4h6v2l2 1 2-1 2 4-2 1Z"/></svg>Configuración</a>
+<div class="sidebar-foot">DOCUSING · Gestión de firmas</div></aside><div class="workspace"><main>{% with messages=get_flashed_messages(with_categories=true) %}{% for cat,msg in messages %}<div class="flash {{ 'error' if cat=='error' else '' }}">{{ msg }}</div>{% endfor %}{% endwith %}{{ body|safe }}</main></div></div>
+{% else %}<main class="public-main">{% with messages=get_flashed_messages(with_categories=true) %}{% for cat,msg in messages %}<div class="flash {{ 'error' if cat=='error' else '' }}">{{ msg }}</div>{% endfor %}{% endwith %}{{ body|safe }}</main>{% endif %}
+<div class="footer">DOCUSING · Gestión documental y firma electrónica · Protege tus credenciales y documentos</div></body></html>
+'''
 
 def db():
     con = sqlite3.connect(DB_PATH)
@@ -95,7 +124,7 @@ def init_db():
         if not existing_admin:
             c.execute('INSERT INTO users(username,password_hash,role,active) VALUES(?,?,?,1)',
                       (ADMIN_USER,generate_password_hash(ADMIN_PASSWORD),'admin'))
-        elif os.environ.get('AORIX_DEMO_MODE','0') == '1' and os.environ.get('AORIX_ADMIN_PASSWORD'):
+        elif DEMO_MODE:
             # En la demo gratuita, Render Environment es la fuente de verdad:
             # sincroniza la contraseña configurada en Render con el usuario admin
             # existente para evitar que una contraseña antigua en SQLite bloquee el acceso.
@@ -114,8 +143,8 @@ def login_required(fn):
     return wrapper
 
 def shell(title,body,nav=True):
-    right = (f"Conectado: {session.get('user')} · <a style='color:white' href='{url_for('logout')}'>Cerrar sesión</a>" if logged() else '')
-    return render_template_string(BASE,title=title,body=body,nav=nav,header_right=right, demo_mode=os.environ.get('AORIX_DEMO_MODE','0') == '1')
+    right = (f"Conectado: {session.get('user')} · <a class='logout' href='{url_for('logout')}'>Cerrar sesión</a>" if logged() else '')
+    return render_template_string(BASE,title=title,body=body,nav=nav,header_right=right, demo_mode=DEMO_MODE, css=CSS)
 
 def save_upload(fileobj,folder):
     if not fileobj or not fileobj.filename: raise ValueError('Selecciona un archivo PDF.')
@@ -173,12 +202,12 @@ def add_signature_to_pdf(source,destination,signature_path,name,email,signed_at,
         page.draw_line((rect.x0,rect.y1+4),(rect.x1,rect.y1+4),color=(0.15,0.2,0.27),width=0.7)
         page.insert_text((rect.x0,rect.y1+17),f'Firmado electrónicamente por: {name} ({email})',fontsize=7)
         page.insert_text((rect.x0,rect.y1+28),f'Fecha UTC: {signed_at}',fontsize=6)
-    doc.set_metadata({**(doc.metadata or {}),'producer':'GESTIÓN DOCUMENTAL RRHH','subject':'Documento con evidencias de firma electrónica'})
+    doc.set_metadata({**(doc.metadata or {}),'producer':'DOCUSING','subject':'Documento con evidencias de firma electrónica'})
     doc.save(destination,garbage=4,deflate=True); doc.close()
 
 @app.route('/health')
 def health():
-    return {'status':'ok','application':'GESTIÓN DOCUMENTAL RRHH'}, 200
+    return {'status':'ok','application':'DOCUSING'}, 200
 
 @app.route('/')
 def index(): return redirect(url_for('dashboard') if logged() else url_for('login'))
@@ -191,7 +220,7 @@ def login():
         if user and check_password_hash(user['password_hash'],password):
             session.clear(); session['user']=user['username']; session['role']=user['role']; return redirect(url_for('dashboard'))
         flash('Usuario o contraseña incorrectos.','error')
-    body='''<div class="signbox"><h1>Acceso de administración</h1><p class="muted">Ingrese para gestionar documentos y solicitudes de firma.</p><form method="post"><label>Usuario</label><input name="username" required autofocus><label>Contraseña</label><input name="password" type="password" required><button class="btn primary">Ingresar</button></form><div class="notice small">Primera ejecución: usuario admin y contraseña definida en AORIX_ADMIN_PASSWORD. Cambie la contraseña antes de utilizar el sistema.</div></div>'''
+    body='''<section class="login-screen"><div class="login-card"><div class="login-head"><div class="login-logo"><svg viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M14 3.5v4h4M9 13l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></div><div class="eyebrow">ACCESO SEGURO</div><h1>DOCUSING</h1><p>GESTIÓN DOCUMENTAL RR. HH.</p></div><div class="login-content"><h2>Bienvenido</h2><p>Ingresa para administrar documentos y solicitudes de firma.</p><form method="post" autocomplete="on"><label for="username">Usuario</label><div class="login-input"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><input id="username" name="username" value="admin" autocomplete="username" required autofocus></div><label for="password">Contraseña</label><div class="login-input"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><input id="password" name="password" type="password" autocomplete="current-password" placeholder="Ingresa tu contraseña" required></div><button class="btn primary" type="submit">Ingresar al sistema</button></form><div class="login-demo">Acceso inicial de demostración: <b>admin</b> / <b>admin123</b>. Cambia estas credenciales antes de usar el sistema con información real.</div><div class="login-help">Acceso administrativo · Compatible con celular, tablet y computadora</div></div></div></section>'''
     return shell('Acceso',body,False)
 
 @app.route('/logout')
@@ -486,7 +515,7 @@ def signature_fields_page(eid):
     body+="<label>Página</label><select name='page_num' id='pageNum'>"
     for pnum in range(pages): body+=f"<option value='{pnum}'>Página {pnum+1}</option>"
     body+="</select><input type='hidden' name='x' id='fieldX' value='0.1'><input type='hidden' name='y' id='fieldY' value='0.8'><p id='coords' class='muted'>Haz clic en la página para seleccionar ubicación.</p><button class='btn primary'>Guardar campo</button></form></div>"
-    body+=f"<div class='panel'><h2>Vista previa PDF</h2><img id='pdfPage' src='{url_for('pdf_page_image',eid=eid,page_num=0)}' style='width:100%;max-width:900px;border:1px solid #cbd5e1;cursor:crosshair' onclick='placeField(event)'></div>"
+    body+=f"<div class='panel'><h2>Vista previa PDF</h2><img id='pdfPage' src='{url_for('pdf_page_image',eid=eid,page_num=0)}' style='width:100%;max-width:900px;border:1px solid #b9d0c0;cursor:crosshair' onclick='placeField(event)'></div>"
     body+="<div class='panel'><h2>Campos configurados</h2><table><tr><th>Firmante</th><th>Tipo</th><th>Página</th><th>Ubicación</th></tr>"
     for f in fields: body+=f"<tr><td>{html_escape(f['signer_name'])}</td><td>{f['field_type']}</td><td>{f['page_num']+1}</td><td>{f['x']:.2f}, {f['y']:.2f}</td></tr>"
     body+="</table></div>"
@@ -722,10 +751,10 @@ init_db()
 
 if __name__=='__main__':
     init_db()
-    print('GESTIÓN DOCUMENTAL RRHH iniciado. Abra http://127.0.0.1:5000')
+    print('DOCUSING iniciado. Abra http://127.0.0.1:5000')
     print(f'Usuario inicial: {ADMIN_USER}')
-    if not os.environ.get('AORIX_ADMIN_PASSWORD'):
+    if not env_value('DOCUSING_ADMIN_PASSWORD', 'AORIX_ADMIN_PASSWORD'):
         print(f'Contraseña inicial generada (guárdela ahora): {ADMIN_PASSWORD}')
     print('Cambie la contraseña desde Administración antes de usar documentos reales.')
     # Para producción, ejecutar detrás de un servidor WSGI y HTTPS; no usar debug.
-    app.run(host=os.environ.get('AORIX_HOST','127.0.0.1'),port=int(os.environ.get('AORIX_PORT','5000')),debug=False)
+    app.run(host=env_value('DOCUSING_HOST', 'AORIX_HOST', '127.0.0.1'),port=int(env_value('DOCUSING_PORT', 'AORIX_PORT', '5000')),debug=False)
