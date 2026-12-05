@@ -91,8 +91,16 @@ def init_db():
         for col, definition in migrations.items():
             if col not in cols:
                 c.execute(f"ALTER TABLE envelopes ADD COLUMN {col} {definition}")
-        if not c.execute('SELECT 1 FROM users WHERE username=?',(ADMIN_USER,)).fetchone():
-            c.execute('INSERT INTO users(username,password_hash,role) VALUES(?,?,?)',(ADMIN_USER,generate_password_hash(ADMIN_PASSWORD),'admin'))
+        existing_admin = c.execute('SELECT 1 FROM users WHERE username=?',(ADMIN_USER,)).fetchone()
+        if not existing_admin:
+            c.execute('INSERT INTO users(username,password_hash,role,active) VALUES(?,?,?,1)',
+                      (ADMIN_USER,generate_password_hash(ADMIN_PASSWORD),'admin'))
+        elif os.environ.get('AORIX_DEMO_MODE','0') == '1' and os.environ.get('AORIX_ADMIN_PASSWORD'):
+            # En la demo gratuita, Render Environment es la fuente de verdad:
+            # sincroniza la contraseña configurada en Render con el usuario admin
+            # existente para evitar que una contraseña antigua en SQLite bloquee el acceso.
+            c.execute('UPDATE users SET password_hash=?, role=?, active=1 WHERE username=?',
+                      (generate_password_hash(ADMIN_PASSWORD),'admin',ADMIN_USER))
 
 def now(): return datetime.now(timezone.utc).isoformat(timespec='seconds')
 def audit(envelope_id,event,actor='',detail=''):
