@@ -67,6 +67,15 @@ table{width:100%;border-collapse:separate;border-spacing:0;background:white;bord
 @media(max-width:760px){.topbar{height:66px;padding:0 15px}.brand{font-size:17px}.brand-mark{width:38px;height:38px}.header-actions{font-size:11px}.app-layout{display:block}.sidebar{width:100%;height:auto;flex-direction:row;align-items:center;overflow-x:auto;white-space:nowrap;padding:9px 10px;border-right:0;border-bottom:1px solid var(--line);position:sticky;top:66px;z-index:20;scrollbar-width:thin}.sidebar-label,.sidebar-sep,.sidebar-foot{display:none}.sidebar a{flex:0 0 auto;padding:9px 11px;font-size:12px}.sidebar a svg{width:16px;height:16px}.workspace{padding:20px 13px 35px}.welcome{font-size:22px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.card,.panel{padding:15px;border-radius:12px}.metric{font-size:27px}.grid2{grid-template-columns:1fr;gap:0}table{display:block;overflow-x:auto;white-space:nowrap}th,td{padding:11px 10px}.signbox{margin:14px auto;padding:18px}.login-screen{min-height:calc(100dvh - 66px);padding:18px 12px 30px;align-items:center}.login-card{border-radius:18px}.login-head{padding:25px 20px 22px}.login-content{padding:23px 20px}.login-content h2{font-size:21px}.demo-banner{font-size:11px;padding:9px 12px}}
 @media(max-width:390px){.brand small{font-size:8px}.header-actions{gap:5px}.cards{grid-template-columns:1fr 1fr}.login-head h1{font-size:18px}.login-content{padding:20px 16px}}
 
+.wizard-steps{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 20px}.wizard-step{padding:9px 13px;border-radius:30px;background:#edf3ee;color:#486353;font-weight:700;font-size:13px}.wizard-step.active{background:#247346;color:#fff}
+.recipient-list{display:grid;gap:10px}.recipient{display:grid;grid-template-columns:42px 1.1fr 1.4fr auto;gap:10px;align-items:center;border:1px solid var(--line);padding:12px;border-radius:10px;background:#fbfdfb}.recipient input{margin:0}.order-badge{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#e6f2e9;color:#174b34;font-weight:800}
+.dropzone{border:2px dashed #a9cbb4;background:#f7fbf8;border-radius:13px;padding:26px;text-align:center}.dropzone.drag{background:#e8f5ec;border-color:#247346}
+.field-editor{display:grid;grid-template-columns:250px minmax(0,1fr);gap:16px;align-items:start}.field-palette{position:sticky;top:90px}.field-tool{display:block;width:100%;text-align:left;margin:7px 0;background:#f7fbf8;border:1px solid var(--line);border-radius:8px;padding:11px;cursor:grab;font-weight:700;color:#174b34}
+.pdf-stage{overflow:auto;background:#edf1ee;border:1px solid var(--line);border-radius:12px;padding:16px;text-align:center}.pdf-canvas-wrap{position:relative;display:inline-block;max-width:100%;line-height:0;background:#fff;box-shadow:0 3px 12px #0002}.pdf-canvas-wrap img{display:block;width:100%;max-width:900px;height:auto}.placed-field{position:absolute;min-width:90px;min-height:30px;background:#d9f1e2e8;border:2px solid #28784a;color:#174d31;border-radius:5px;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;line-height:1.1;padding:3px;cursor:pointer}.placed-field button{position:absolute;right:-8px;top:-9px;border:0;border-radius:50%;background:#b93838;color:#fff;width:19px;height:19px;font-size:12px;line-height:18px;padding:0;cursor:pointer}
+.editor-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.editor-toolbar select{max-width:260px;margin:0}.mobile-hint{display:none}
+@media(max-width:850px){.recipient{grid-template-columns:36px 1fr}.recipient .recipient-email,.recipient .recipient-actions{grid-column:2}.field-editor{grid-template-columns:1fr}.field-palette{position:static}.field-tools{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}.field-tool{margin:0}.mobile-hint{display:block}}
+
+
 '''
 
 BASE = r'''<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#1d6040"><title>{{ title }} | DOCUSING</title><style>{{ css }}</style></head><body>
@@ -181,7 +190,7 @@ def get_signer_by_token(token):
 def next_pending(envelope_id):
     with db() as c: return c.execute("SELECT * FROM signers WHERE envelope_id=? AND status='PENDIENTE' ORDER BY position LIMIT 1",(envelope_id,)).fetchone()
 
-def add_signature_to_pdf(source,destination,signature_path,name,email,signed_at,placements=None):
+def add_signature_to_pdf(source,destination,signature_path,name,email,signed_at,placements=None,company=''):
     doc=fitz.open(source)
     if placements:
         for placement in placements:
@@ -195,6 +204,10 @@ def add_signature_to_pdf(source,destination,signature_path,name,email,signed_at,
                 page.insert_textbox(rect,signed_at[:10],fontsize=9,color=(0.1,0.15,0.2))
             elif placement['field_type']=='NOMBRE':
                 page.insert_textbox(rect,name,fontsize=9,color=(0.1,0.15,0.2))
+            elif placement['field_type']=='CORREO':
+                page.insert_textbox(rect,email,fontsize=8,color=(0.1,0.15,0.2))
+            elif placement['field_type']=='EMPRESA':
+                page.insert_textbox(rect,company or '',fontsize=8,color=(0.1,0.15,0.2))
             page.draw_rect(rect,color=(0.1,0.45,0.3),width=0.5,overlay=True)
     else:
         page=doc[-1]; rect=fitz.Rect(45,page.rect.height-145,min(page.rect.width-45,300),page.rect.height-65)
@@ -269,39 +282,79 @@ def dashboard():
 def new_envelope():
     if request.method=='POST':
         try:
-            title=request.form.get('title','').strip(); company=request.form.get('company','').strip(); description=request.form.get('description','').strip(); signing_mode=request.form.get('signing_mode','AMBAS').upper()
-            category=request.form.get('category','Otros'); subject=request.form.get('email_subject','').strip() or None
-            custom_message=request.form.get('email_message','').strip() or None; expires_days=int(request.form.get('expires_days','14'))
+            title=request.form.get('title','').strip(); company=request.form.get('company','').strip(); description=request.form.get('description','').strip()
+            signing_mode=request.form.get('signing_mode','REMOTA').upper(); category=request.form.get('category','Otros')
+            subject=request.form.get('email_subject','').strip() or None; custom_message=request.form.get('email_message','').strip() or None
+            expires_days=int(request.form.get('expires_days','14'))
             if not title: raise ValueError('Ingresa el nombre del documento.')
             if signing_mode not in ('REMOTA','PRESENCIAL','AMBAS'): raise ValueError('Modalidad de firma no válida.')
             raw=[x.strip() for x in request.form.get('signers','').splitlines() if x.strip()]
             signers=[]
             for line in raw:
                 parts=[p.strip() for p in line.split('|')]
-                if len(parts)!=2 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',parts[1]): raise ValueError('Cada firmante debe ir en una línea con formato Nombre | correo@empresa.com')
+                if len(parts)!=2 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',parts[1]): raise ValueError('Revisa los destinatarios: usa Nombre | correo@empresa.com.')
+                if any(x[1].lower()==parts[1].lower() for x in signers): raise ValueError(f'Correo repetido: {parts[1]}')
                 signers.append((parts[0],parts[1]))
-            if not signers: raise ValueError('Agrega al menos un firmante.')
+            if not signers: raise ValueError('Agrega al menos un destinatario que deba firmar.')
             if len(signers)>20: raise ValueError('Máximo 20 firmantes por documento.')
             if expires_days < 1 or expires_days > 90: raise ValueError('La vigencia debe estar entre 1 y 90 días.')
             file=save_upload(request.files.get('pdf'),UPLOAD_DIR)
             eid=uuid.uuid4().hex; created=now(); expires=(datetime.now(timezone.utc)+timedelta(days=expires_days)).isoformat(timespec='seconds')
             with db() as c:
-                c.execute('''INSERT INTO envelopes(id,title,company,description,original_file,signed_file,status,created_at,created_by,expires_at,completed_at,signing_mode,category,email_subject,email_message)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(eid,title,company,description,file.name,None,'PENDIENTE',created,session['user'],expires,None,signing_mode,category,subject,custom_message))
+                c.execute('''INSERT INTO envelopes(id,title,company,description,original_file,status,created_at,created_by,expires_at,completed_at,signing_mode,category,email_subject,email_message)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',(eid,title,company,description,file.name,'BORRADOR',created,session['user'],expires,None,signing_mode,category,subject,custom_message))
                 for pos,(name,email) in enumerate(signers,1):
                     token=secrets.token_urlsafe(36); digest=hashlib.sha256(token.encode()).hexdigest()
                     c.execute('INSERT INTO signers(envelope_id,name,email,position,token_hash,status) VALUES(?,?,?,?,?,?)',(eid,name,email,pos,digest,'PENDIENTE'))
-                    if pos==1: first_token=token
-            audit(eid,'DOCUMENTO_CREADO',session['user'],f'{title}; firmantes={len(signers)}')
-            link=public_base_url()+url_for('sign_document',token=first_token)
-            session['last_sign_link']={'envelope_id':eid,'url':link}
-            sent,msg=(send_sign_email(signers[0][1],signers[0][0],title,link,1,subject,custom_message) if signing_mode in ('REMOTA','AMBAS') else (False,'Modalidad presencial: firma desde la estación de RR. HH.'))
-            audit(eid,'SOLICITUD_INICIAL_ENVIADA',session['user'],msg)
-            flash('Documento creado. '+msg)
-            return redirect(url_for('envelope_detail',eid=eid))
+            audit(eid,'BORRADOR_CREADO',session['user'],f'{title}; firmantes={len(signers)}; orden secuencial')
+            flash('Documento cargado y destinatarios registrados. Ahora coloca los campos de firma en el contrato.')
+            return redirect(url_for('signature_fields_page',eid=eid))
         except Exception as e: flash(str(e),'error')
-    body='''<div class="welcome">Enviar documento a firmar</div><div class="panel"><form method="post" enctype="multipart/form-data"><div class="grid2"><div><label>Nombre del documento</label><input name="title" placeholder="Contrato de trabajo - Juan Pérez" required></div><div><label>Empresa</label><input name="company" placeholder="Nombre de la empresa"></div></div><label>Modalidad de firma</label><select name="signing_mode"><option value="AMBAS">Ambas: presencial y remota</option><option value="REMOTA">Remota: enlace al correo</option><option value="PRESENCIAL">Presencial: estación de RR. HH.</option></select><div class="grid2"><div><label>Categoría</label><select name="category"><option>Contratos de trabajo</option><option>Renovaciones</option><option>Adendas</option><option>Boletas</option><option>Liquidaciones</option><option>Declaraciones juradas</option><option>Otros</option></select></div><div><label>Vigencia del enlace (días)</label><input type="number" name="expires_days" value="14" min="1" max="90"></div></div><label>Descripción / referencia</label><textarea name="description" placeholder="Área, tipo de contrato, periodo, observaciones..."></textarea><div class="grid2"><div><label>Asunto del correo</label><input name="email_subject" placeholder="Firma requerida: contrato laboral"></div><div><label>Mensaje personalizado</label><input name="email_message" placeholder="Por favor revisa y firma tu documento"></div></div><label>Documento PDF</label><input type="file" name="pdf" accept="application/pdf" required><label>Firmantes (uno por línea, respetando el orden)</label><textarea name="signers" required placeholder="Juan Pérez | juan@correo.com&#10;Gerente RRHH | rrhh@empresa.com"></textarea><p class="muted small">El sistema solicita las firmas secuencialmente. El siguiente firmante recibe su enlace cuando firma el anterior.</p><button class="btn primary">Crear solicitud y enviar</button></form></div>'''
-    return shell('Nuevo documento',body)
+    body=r'''<div class="welcome">Preparar sobre de firma</div>
+    <div class="wizard-steps"><span class="wizard-step active">1 · Documento y destinatarios</span><span class="wizard-step">2 · Campos de firma</span><span class="wizard-step">3 · Revisar y enviar</span></div>
+    <form method="post" enctype="multipart/form-data" id="envelopeForm">
+      <div class="panel">
+        <h2>1. Añadir documento</h2>
+        <div class="dropzone" id="pdfDrop"><div style="font-size:34px;color:#247346">⇧</div><b>Arrastra aquí el contrato PDF</b><p class="muted small">o selecciona el archivo desde tu computadora o celular</p><input type="file" name="pdf" id="pdfInput" accept="application/pdf,.pdf" required><div id="fileName" class="muted small">Ningún documento seleccionado</div></div>
+        <div class="grid2"><div><label>Nombre del sobre / documento</label><input name="title" placeholder="Contrato de trabajo - Juan Pérez" required></div><div><label>Empresa</label><input name="company" placeholder="Razón social"></div></div>
+        <div class="grid2"><div><label>Categoría</label><select name="category"><option>Contratos de trabajo</option><option>Renovaciones</option><option>Adendas</option><option>Boletas</option><option>Liquidaciones</option><option>Declaraciones juradas</option><option>Otros</option></select></div><div><label>Vigencia del enlace (días)</label><input type="number" name="expires_days" value="14" min="1" max="90"></div></div>
+        <label>Descripción / referencia</label><textarea name="description" placeholder="Área, puesto, periodo, observaciones..."></textarea>
+      </div>
+      <div class="panel">
+        <h2>2. Añadir destinatarios</h2>
+        <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" checked disabled style="width:auto;margin:0"> Configurar orden de firma (secuencial)</label>
+        <p class="muted small">Cada persona recibirá el enlace cuando llegue su turno. Cambia el orden con las flechas.</p>
+        <div id="recipientList" class="recipient-list">
+          <div class="recipient">
+            <span class="order-badge">1</span>
+            <input class="recipient-name" placeholder="Nombre completo" required>
+            <input class="recipient-email" type="email" placeholder="correo@empresa.com" required>
+            <div class="recipient-actions actions"><button type="button" class="btn" onclick="moveRecipient(this,-1)">↑</button><button type="button" class="btn" onclick="moveRecipient(this,1)">↓</button><button type="button" class="btn red" onclick="removeRecipient(this)">×</button></div>
+          </div>
+        </div>
+        <button type="button" class="btn" onclick="addRecipient()">＋ Añadir destinatario</button>
+        <input type="hidden" name="signers" id="signersData">
+      </div>
+      <div class="panel">
+        <h2>3. Personalizar mensaje</h2>
+        <label>Modalidad</label><select name="signing_mode"><option value="REMOTA">Firma remota por correo</option><option value="AMBAS">Remota y presencial</option><option value="PRESENCIAL">Firma presencial en RR. HH.</option></select>
+        <label>Asunto del correo</label><input name="email_subject" placeholder="Firma requerida: contrato de trabajo">
+        <label>Mensaje para los firmantes</label><textarea name="email_message" placeholder="Hola, por favor revisa y firma el documento. Gracias."></textarea>
+      </div>
+      <div class="actions"><button class="btn primary" type="submit">Continuar: colocar campos de firma →</button></div>
+    </form>
+    <script>
+    const list=document.getElementById('recipientList');
+    function renumber(){[...list.children].forEach((r,i)=>r.querySelector('.order-badge').textContent=i+1)}
+    function addRecipient(){const d=document.createElement('div');d.className='recipient';d.innerHTML='<span class="order-badge"></span><input class="recipient-name" placeholder="Nombre completo" required><input class="recipient-email" type="email" placeholder="correo@empresa.com" required><div class="recipient-actions actions"><button type="button" class="btn" onclick="moveRecipient(this,-1)">↑</button><button type="button" class="btn" onclick="moveRecipient(this,1)">↓</button><button type="button" class="btn red" onclick="removeRecipient(this)">×</button></div>';list.appendChild(d);renumber()}
+    function removeRecipient(b){if(list.children.length===1){alert('Debe existir al menos un firmante.');return}b.closest('.recipient').remove();renumber()}
+    function moveRecipient(b,dir){const r=b.closest('.recipient'),idx=[...list.children].indexOf(r),to=idx+dir;if(to<0||to>=list.children.length)return;if(dir<0)list.insertBefore(r,list.children[to]);else list.insertBefore(list.children[to],r);renumber()}
+    document.getElementById('envelopeForm').addEventListener('submit',e=>{const rows=[...list.children];if(rows.some(r=>!r.querySelector('.recipient-name').value.trim()||!r.querySelector('.recipient-email').value.trim())){e.preventDefault();alert('Completa nombre y correo de cada firmante.');return}const lines=rows.map(r=>r.querySelector('.recipient-name').value.trim()+' | '+r.querySelector('.recipient-email').value.trim());document.getElementById('signersData').value=lines.join('\n')});
+    const inp=document.getElementById('pdfInput'),dz=document.getElementById('pdfDrop');inp.addEventListener('change',()=>document.getElementById('fileName').textContent=inp.files[0]?.name||'Ningún documento seleccionado');
+    dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drag')});dz.addEventListener('dragleave',()=>dz.classList.remove('drag'));dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('drag');if(e.dataTransfer.files.length){inp.files=e.dataTransfer.files;document.getElementById('fileName').textContent=inp.files[0].name}});
+    </script>'''
+    return shell('Preparar sobre',body)
+
 
 @app.route('/envelope/<eid>')
 @login_required
@@ -315,7 +368,9 @@ def envelope_detail(eid):
     if e['signed_file']:
         body+=f"<a class='btn green' href='{url_for('download_signed',eid=eid)}'>Descargar PDF firmado</a> "
     body+=f"<a class='btn' href='{url_for('download_original',eid=eid)}'>Descargar original</a></div>"
-    body+=f"<a class='btn' href='{url_for('signature_fields_page',eid=eid)}'>Configurar campos de firma</a>"
+    body+=f"<a class='btn' href='{url_for('signature_fields_page',eid=eid)}'>{'Continuar preparando sobre' if e['status']=='BORRADOR' else 'Ver campos de firma'}</a>"
+    if e['status']=='BORRADOR':
+        body+=f"<div class='panel'><h2>Documento en preparación</h2><p>El documento todavía no se ha enviado. Completa los campos de firma y confirma el envío.</p><a class='btn primary' href='{url_for('signature_fields_page',eid=eid)}'>Continuar configuración →</a></div>"
     body+=f"<div class='panel'><h2>Acciones del acuerdo</h2><div class='actions'>"
     for action,label in [('remind','Reenviar enlace / recordar'),('copy','Crear copia'),('void','Anular'),('delete','Eliminar')]:
         body+=f"<form method='post' action='{url_for('envelope_action',eid=eid,action=action)}' onsubmit=\"return confirm('¿Confirmas esta acción?')\"><button class='btn'>{label}</button></form>"
@@ -324,7 +379,7 @@ def envelope_detail(eid):
         body+=f"<div class='panel'><h2>Firma presencial en RR. HH.</h2><p>El trabajador puede revisar y firmar desde esta computadora, con asistencia del responsable de RR. HH.</p><a class='btn green' href='{url_for('sign_in_person',eid=eid)}'>Iniciar firma presencial</a></div>"
     last_link=session.get('last_sign_link')
     if last_link and last_link.get('envelope_id')==eid:
-        body+=f"<div class='panel'><h2>Enlace de firma del primer firmante</h2><p class='small muted'>Compártelo únicamente con el destinatario indicado. El enlace es de un solo uso lógico y vence según la solicitud.</p><input readonly value='{last_link['url']}' onclick='this.select()'><a class='btn primary' href='{last_link['url']}' target='_blank'>Abrir enlace</a></div>"
+        body+=f"<div class='panel'><h2>Enlace de firma</h2><p class='small muted'>Destinatario: {html_escape(last_link.get('email',''))}. Compártelo únicamente con esa persona.</p><input readonly value='{last_link['url']}' onclick='this.select()'><button class='btn' type='button' onclick=\"navigator.clipboard.writeText(this.previousElementSibling.value);this.textContent='Copiado'\">Copiar enlace</button> <a class='btn primary' href='{last_link['url']}' target='_blank'>Abrir enlace</a></div>"
     body+="<div class='panel'><h2>Ruta de firmas</h2><table><tr><th>Orden</th><th>Firmante</th><th>Correo</th><th>Estado</th><th>Fecha</th></tr>"
     for s in signers:
         body+=f"<tr><td>{s['position']}</td><td>{s['name']}</td><td>{s['email']}</td><td>{s['status']}</td><td>{s['signed_at'] or '-'}</td></tr>"
@@ -384,7 +439,7 @@ def sign_document(token):
                 out=SIGNED_DIR/f'{s["envelope_id"]}_step_{s["position"]}_signed.pdf'
                 with db() as c:
                     placement=c.execute("SELECT * FROM signature_fields WHERE envelope_id=? AND signer_id=? ORDER BY id",(s['envelope_id'],s['id'])).fetchall()
-                add_signature_to_pdf(source,out,sigpath,s['name'],s['email'],signed_at,placement)
+                add_signature_to_pdf(source,out,sigpath,s['name'],s['email'],signed_at,placement,s['company'] or '')
                 with db() as c:
                     c.execute("UPDATE signers SET status='FIRMADO',signed_at=?,ip=?,user_agent=?,signature_file=? WHERE id=?",(signed_at,request.remote_addr,request.user_agent.string,sigpath.name,s['id']))
                 audit(s['envelope_id'],'FIRMA_REGISTRADA',s['email'],f"Firmante {s['position']}: {s['name']}")
@@ -407,7 +462,7 @@ def sign_document(token):
                 return shell('Firma registrada',f"<div class='signbox'><h2>Firma registrada correctamente</h2><p>Gracias, {s['name']}. Tu acción quedó registrada en el historial de auditoría.</p><p>Estado del documento: {'COMPLETADO' if not nxt else 'EN PROCESO'}</p></div>",False)
             except Exception as ex:
                 flash(f'No se pudo registrar la firma: {ex}','error')
-    body=f'''<div class="signbox"><h1>Revisión y firma del documento</h1><p><b>Documento:</b> {s['title']}</p><p><b>Empresa:</b> {s['company'] or '-'}</p><p><b>Firmante:</b> {s['name']} · {s['email']}</p><p class="muted">Lee el documento completo antes de firmar. La firma se incorporará en la última página del PDF.</p><div class="notice">Al pulsar “Firmar documento”, declaras que revisaste el contenido y que estás realizando esta acción voluntariamente. La firma dibujada es una firma electrónica simple; no equivale por sí sola a una firma digital basada en certificado.</div><p><a class="btn" target="_blank" href="{url_for('signer_preview',token=token)}">Abrir documento para revisar</a></p><form method="post" id="signForm"><label>Firma aquí</label><canvas id="pad" class="signature" width="900" height="180"></canvas><input type="hidden" name="signature" id="signature"><div class="actions"><button type="button" class="btn" onclick="clearPad()">Limpiar firma</button><button class="btn green" type="submit">Firmar documento</button></div></form></div>
+    body=f'''<div class="signbox"><h1>Revisión y firma del documento</h1><p><b>Documento:</b> {s['title']}</p><p><b>Empresa:</b> {s['company'] or '-'}</p><p><b>Firmante:</b> {s['name']} · {s['email']}</p><p class="muted">Lee el documento completo antes de firmar. La firma se incorporará en los campos que RR. HH. haya asignado a tu nombre.</p><div class="notice">Al pulsar “Firmar documento”, declaras que revisaste el contenido y que estás realizando esta acción voluntariamente. La firma dibujada es una firma electrónica simple; no equivale por sí sola a una firma digital basada en certificado.</div><p><a class="btn" target="_blank" href="{url_for('signer_preview',token=token)}">Abrir documento para revisar</a></p><form method="post" id="signForm"><label>Firma aquí</label><canvas id="pad" class="signature" width="900" height="180"></canvas><input type="hidden" name="signature" id="signature"><div class="actions"><button type="button" class="btn" onclick="clearPad()">Limpiar firma</button><button class="btn green" type="submit">Firmar documento</button></div></form></div>
 <script>const c=document.getElementById('pad'),ctx=c.getContext('2d');ctx.lineWidth=2.5;ctx.lineCap='round';let down=false;function pos(e){{const r=c.getBoundingClientRect(),p=e.touches?e.touches[0]:e;return [(p.clientX-r.left)*c.width/r.width,(p.clientY-r.top)*c.height/r.height]}}function start(e){{down=true;const [x,y]=pos(e);ctx.beginPath();ctx.moveTo(x,y);e.preventDefault()}}function move(e){{if(!down)return;const [x,y]=pos(e);ctx.lineTo(x,y);ctx.stroke();e.preventDefault()}}function stop(){{down=false}}c.addEventListener('mousedown',start);c.addEventListener('mousemove',move);window.addEventListener('mouseup',stop);c.addEventListener('touchstart',start,{{passive:false}});c.addEventListener('touchmove',move,{{passive:false}});c.addEventListener('touchend',stop);function clearPad(){{ctx.clearRect(0,0,c.width,c.height)}}document.getElementById('signForm').addEventListener('submit',e=>{{const d=c.toDataURL('image/png');if(!ctx.getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)){{e.preventDefault();alert('Dibuja tu firma antes de continuar.');return}}document.getElementById('signature').value=d;}});</script>'''
     return shell('Firmar documento',body,False)
 
@@ -482,7 +537,7 @@ def settings_page():
     return shell('Configuración',body)
 
 
-@app.route('/envelope/<eid>/fields',methods=['GET','POST'])
+@app.route('/envelope/<eid>/fields',methods=['GET'])
 @login_required
 def signature_fields_page(eid):
     with db() as c:
@@ -490,37 +545,135 @@ def signature_fields_page(eid):
         signers=c.execute('SELECT * FROM signers WHERE envelope_id=? ORDER BY position',(eid,)).fetchall()
         fields=c.execute('SELECT f.*,s.name signer_name FROM signature_fields f JOIN signers s ON s.id=f.signer_id WHERE f.envelope_id=? ORDER BY f.id',(eid,)).fetchall()
     if not env: abort(404)
-    if request.method=='POST':
-        try:
-            signer_id=int(request.form.get('signer_id')); page_num=int(request.form.get('page_num'))
-            x=float(request.form.get('x')); y=float(request.form.get('y'))
-            field_type=request.form.get('field_type','FIRMA')
-            if field_type not in ('FIRMA','INICIALES','FECHA','NOMBRE'): raise ValueError('Tipo de campo no válido.')
-            if not any(int(z['id'])==signer_id for z in signers): raise ValueError('Firmante no válido.')
-            with fitz.open(UPLOAD_DIR/env['original_file']) as pdf:
-                if page_num<0 or page_num>=pdf.page_count: raise ValueError('Página no válida.')
-            if not (0<=x<=0.95 and 0<=y<=0.95): raise ValueError('Ubicación fuera de página.')
-            with db() as c:
-                c.execute('INSERT INTO signature_fields(envelope_id,signer_id,page_num,x,y,w,h,field_type,required) VALUES(?,?,?,?,?,?,?,?,1)',
-                          (eid,signer_id,page_num,x,y,0.28 if field_type=='FIRMA' else 0.18,0.07,field_type))
-            audit(eid,'CAMPO_FIRMA_CONFIGURADO',session['user'],f'{field_type}; página {page_num+1}')
-            flash('Campo colocado.')
-        except Exception as ex: flash(str(ex),'error')
-        return redirect(url_for('signature_fields_page',eid=eid))
+    if env['status'] != 'BORRADOR':
+        flash('El documento ya fue enviado; no se pueden cambiar sus campos.','error')
+        return redirect(url_for('envelope_detail',eid=eid))
     with fitz.open(UPLOAD_DIR/env['original_file']) as pdf: pages=pdf.page_count
-    body=f"<div class='welcome'>Campos de firma del acuerdo</div><div class='panel'><p><b>{html_escape(env['title'])}</b></p><p>Selecciona firmante y tipo de campo. Haz clic sobre la página para indicar dónde se incorporará.</p>"
-    body+="<form method='post' id='fieldForm'><label>Firmante</label><select name='signer_id' required>"
-    for sg in signers: body+=f"<option value='{sg['id']}'>{html_escape(sg['name'])} · {html_escape(sg['email'])}</option>"
-    body+="</select><label>Tipo de campo</label><select name='field_type'><option value='FIRMA'>Firma</option><option value='INICIALES'>Iniciales</option><option value='FECHA'>Fecha</option><option value='NOMBRE'>Nombre</option></select>"
-    body+="<label>Página</label><select name='page_num' id='pageNum'>"
-    for pnum in range(pages): body+=f"<option value='{pnum}'>Página {pnum+1}</option>"
-    body+="</select><input type='hidden' name='x' id='fieldX' value='0.1'><input type='hidden' name='y' id='fieldY' value='0.8'><p id='coords' class='muted'>Haz clic en la página para seleccionar ubicación.</p><button class='btn primary'>Guardar campo</button></form></div>"
-    body+=f"<div class='panel'><h2>Vista previa PDF</h2><img id='pdfPage' src='{url_for('pdf_page_image',eid=eid,page_num=0)}' style='width:100%;max-width:900px;border:1px solid #b9d0c0;cursor:crosshair' onclick='placeField(event)'></div>"
-    body+="<div class='panel'><h2>Campos configurados</h2><table><tr><th>Firmante</th><th>Tipo</th><th>Página</th><th>Ubicación</th></tr>"
-    for f in fields: body+=f"<tr><td>{html_escape(f['signer_name'])}</td><td>{f['field_type']}</td><td>{f['page_num']+1}</td><td>{f['x']:.2f}, {f['y']:.2f}</td></tr>"
-    body+="</table></div>"
-    body+=f"<script>const pg=document.getElementById('pdfPage'),sel=document.getElementById('pageNum');sel.addEventListener('change',()=>{{pg.src='{url_for('pdf_page_image',eid=eid,page_num=999)}'.replace('999',sel.value)}});function placeField(e){{const r=pg.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;document.getElementById('fieldX').value=x;document.getElementById('fieldY').value=y;document.getElementById('coords').textContent='Ubicación: X '+x.toFixed(3)+' · Y '+y.toFixed(3);}}</script>"
-    return shell('Campos de firma',body)
+    signer_options=''.join(f"<option value='{sg['id']}'>{sg['position']}. {html_escape(sg['name'])} · {html_escape(sg['email'])}</option>" for sg in signers)
+    field_rows=''
+    for f in fields:
+        field_rows+=f"<tr><td>{html_escape(f['signer_name'])}</td><td>{f['field_type']}</td><td>{f['page_num']+1}</td><td><form method='post' action='{url_for('delete_signature_field',eid=eid,fid=f['id'])}'><button class='btn red' onclick=\"return confirm('¿Eliminar este campo?')\">Eliminar</button></form></td></tr>"
+    body=f"""<div class="welcome">Añadir campos al documento</div>
+    <div class="wizard-steps"><span class="wizard-step">1 · Documento y destinatarios</span><span class="wizard-step active">2 · Campos de firma</span><span class="wizard-step">3 · Revisar y enviar</span></div>
+    <div class="panel"><h2>{html_escape(env['title'])}</h2><p class="muted">Arrastra un campo desde la columna izquierda hasta el lugar exacto del contrato. En celular, toca primero el campo y luego toca la página.</p>
+      <div class="editor-toolbar"><label>Firmante</label><select id="signerSelect">{signer_options}</select><label>Página</label><select id="pageSelect">"""
+    for pnum in range(pages): body+=f"<option value='{pnum}'>Página {pnum+1} de {pages}</option>"
+    body+=f"""</select><span class="muted small">{pages} páginas PDF</span></div>
+      <div class="field-editor">
+        <aside class="field-palette panel">
+          <h2>Campos estándar</h2>
+          <div class="field-tools">
+            <button type="button" class="field-tool" draggable="true" data-type="FIRMA">✍ Firma</button>
+            <button type="button" class="field-tool" draggable="true" data-type="INICIALES">Ａ Iniciales</button>
+            <button type="button" class="field-tool" draggable="true" data-type="FECHA">▦ Fecha de firma</button>
+            <button type="button" class="field-tool" draggable="true" data-type="NOMBRE">♙ Nombre</button>
+            <button type="button" class="field-tool" draggable="true" data-type="CORREO">✉ Correo electrónico</button>
+            <button type="button" class="field-tool" draggable="true" data-type="EMPRESA">▣ Empresa</button>
+          </div>
+          <p class="muted small">Selecciona el firmante antes de colocar los campos. Cada campo queda asignado a esa persona.</p>
+          <div id="activeField" class="notice small">Campo seleccionado: Firma</div>
+        </aside>
+        <section class="pdf-stage">
+          <div class="pdf-canvas-wrap" id="pdfWrap">
+            <img id="pdfPage" src="{url_for('pdf_page_image',eid=eid,page_num=0)}" alt="Vista previa del contrato PDF">
+            <div id="fieldOverlay"></div>
+          </div>
+          <p class="mobile-hint muted small">En móvil: selecciona un tipo de campo y toca el documento para colocarlo.</p>
+          <p class="muted small">Las ubicaciones se guardan en coordenadas relativas a cada página.</p>
+        </section>
+      </div>
+    </div>
+    <div class="panel"><h2>Campos colocados</h2><div style="overflow-x:auto"><table><tr><th>Firmante</th><th>Campo</th><th>Página</th><th>Acción</th></tr>{field_rows or '<tr><td colspan="4" class="muted">Todavía no has colocado campos.</td></tr>'}</table></div></div>
+    <div class="panel"><h2>3. Revisar y enviar</h2>
+      <p>Coloca al menos un campo de firma para cada destinatario. Se enviará primero al firmante 1; el siguiente recibirá su enlace cuando firme la persona anterior.</p>
+      <form method="post" action="{url_for('send_envelope',eid=eid)}" onsubmit="return confirm('¿Confirmas que el documento está listo y deseas enviar la solicitud al primer firmante?')">
+        <button class="btn primary" type="submit">✓ Confirmar y enviar a firmar</button>
+        <a class="btn" href="{url_for('envelope_detail',eid=eid)}">Guardar y salir</a>
+      </form>
+    </div>
+    <script>
+    const eid={json.dumps(eid)}, img=document.getElementById('pdfPage'), wrap=document.getElementById('pdfWrap'), overlay=document.getElementById('fieldOverlay');
+    let activeType='FIRMA', currentPage=0;
+    const existing={json.dumps([{'id':int(f['id']),'signer_id':int(f['signer_id']),'page_num':int(f['page_num']),'x':float(f['x']),'y':float(f['y']),'w':float(f['w']),'h':float(f['h']),'field_type':f['field_type'],'name':f['signer_name']} for f in fields])};
+    function fieldLabel(t){{return {{FIRMA:'Firma',INICIALES:'Iniciales',FECHA:'Fecha',NOMBRE:'Nombre',CORREO:'Correo',EMPRESA:'Empresa'}}[t]||t}}
+    function selectField(t){{activeType=t;document.getElementById('activeField').textContent='Campo seleccionado: '+fieldLabel(t)}}
+    document.querySelectorAll('.field-tool').forEach(b=>{{b.addEventListener('dragstart',e=>{{e.dataTransfer.setData('text/plain',b.dataset.type);activeType=b.dataset.type}});b.addEventListener('click',()=>selectField(b.dataset.type))}});
+    document.getElementById('pageSelect').addEventListener('change',e=>{{currentPage=Number(e.target.value);img.src='/envelope/'+eid+'/page/'+currentPage+'.png';renderFields()}});
+    function renderFields(){{overlay.innerHTML='';overlay.style.position='absolute';overlay.style.inset='0';existing.filter(f=>f.page_num===currentPage).forEach(f=>{{const el=document.createElement('div');el.className='placed-field';el.style.left=(f.x*100)+'%';el.style.top=(f.y*100)+'%';el.style.width=(f.w*100)+'%';el.style.height=Math.max(4,f.h*100)+'%';el.textContent=fieldLabel(f.field_type)+' · '+f.name.split(' ')[0];const del=document.createElement('button');del.type='button';del.textContent='×';del.title='Eliminar campo';del.onclick=()=>{{if(confirm('¿Eliminar campo?'))fetch('/envelope/'+eid+'/fields/'+f.id+'/delete',{{method:'POST'}}).then(()=>location.reload())}};el.appendChild(del);overlay.appendChild(el)}})}}
+    async function addField(type,x,y){{const signer=Number(document.getElementById('signerSelect').value);const r=await fetch('/envelope/'+eid+'/fields/add',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{signer_id:signer,page_num:currentPage,x,y,field_type:type}})}});const data=await r.json();if(!r.ok){{alert(data.error||'No se pudo guardar el campo');return}}existing.push(data.field);renderFields()}}
+    function placeAt(clientX,clientY,type){{const r=img.getBoundingClientRect();const x=Math.max(0,Math.min(.95,(clientX-r.left)/r.width-.02)),y=Math.max(0,Math.min(.95,(clientY-r.top)/r.height-.025));addField(type||activeType,x,y)}}
+    wrap.addEventListener('dragover',e=>e.preventDefault());wrap.addEventListener('drop',e=>{{e.preventDefault();placeAt(e.clientX,e.clientY,e.dataTransfer.getData('text/plain')||activeType)}});
+    wrap.addEventListener('click',e=>{{if(e.target.closest('.placed-field'))return;placeAt(e.clientX,e.clientY,activeType)}});
+    renderFields();
+    </script>"""
+    return shell('Añadir campos',body)
+
+
+@app.route('/envelope/<eid>/fields/add',methods=['POST'])
+@login_required
+def add_signature_field(eid):
+    try:
+        data=request.get_json(force=True); signer_id=int(data.get('signer_id')); page_num=int(data.get('page_num'))
+        x=float(data.get('x')); y=float(data.get('y')); field_type=data.get('field_type','FIRMA')
+        if field_type not in ('FIRMA','INICIALES','FECHA','NOMBRE','CORREO','EMPRESA'): raise ValueError('Tipo de campo no válido.')
+        with db() as c:
+            env=c.execute('SELECT * FROM envelopes WHERE id=?',(eid,)).fetchone()
+            sg=c.execute('SELECT * FROM signers WHERE id=? AND envelope_id=?',(signer_id,eid)).fetchone()
+        if not env or not sg: raise ValueError('Documento o firmante no válido.')
+        if env['status']!='BORRADOR': raise ValueError('El sobre ya fue enviado; no se puede editar.')
+        with fitz.open(UPLOAD_DIR/env['original_file']) as pdf:
+            if page_num<0 or page_num>=pdf.page_count: raise ValueError('Página no válida.')
+        if not (0<=x<=.95 and 0<=y<=.95): raise ValueError('Ubicación fuera de página.')
+        w,h=(.27,.065) if field_type=='FIRMA' else ((.15,.06) if field_type=='INICIALES' else ((.28,.05) if field_type in ('CORREO','EMPRESA') else (.20,.05)))
+        with db() as c:
+            cur=c.execute('INSERT INTO signature_fields(envelope_id,signer_id,page_num,x,y,w,h,field_type,required) VALUES(?,?,?,?,?,?,?,?,1)',(eid,signer_id,page_num,x,y,w,h,field_type))
+            fid=cur.lastrowid
+        audit(eid,'CAMPO_COLOCADO',session['user'],f'{field_type}; firmante={sg["name"]}; página={page_num+1}')
+        return {'field':{'id':fid,'signer_id':signer_id,'page_num':page_num,'x':x,'y':y,'w':w,'h':h,'field_type':field_type,'name':sg['name']}},200
+    except Exception as ex:
+        return {'error':str(ex)},400
+
+
+@app.route('/envelope/<eid>/fields/<int:fid>/delete',methods=['POST'])
+@login_required
+def delete_signature_field(eid,fid):
+    with db() as c:
+        field=c.execute('SELECT * FROM signature_fields WHERE id=? AND envelope_id=?',(fid,eid)).fetchone()
+        if not field: abort(404)
+        env=c.execute('SELECT status FROM envelopes WHERE id=?',(eid,)).fetchone()
+        if not env or env['status']!='BORRADOR': abort(403)
+        c.execute('DELETE FROM signature_fields WHERE id=?',(fid,))
+    audit(eid,'CAMPO_ELIMINADO',session['user'],f'Campo {fid}')
+    return {'ok':True}
+
+
+@app.route('/envelope/<eid>/send',methods=['POST'])
+@login_required
+def send_envelope(eid):
+    with db() as c:
+        env=c.execute('SELECT * FROM envelopes WHERE id=?',(eid,)).fetchone()
+        signers=c.execute('SELECT * FROM signers WHERE envelope_id=? ORDER BY position',(eid,)).fetchall()
+        counts=c.execute('SELECT signer_id,COUNT(*) n FROM signature_fields WHERE envelope_id=? AND field_type="FIRMA" GROUP BY signer_id',(eid,)).fetchall()
+    if not env or not signers: abort(404)
+    if env['status']!='BORRADOR':
+        flash('Este documento ya fue enviado o procesado.','error')
+        return redirect(url_for('envelope_detail',eid=eid))
+    have={int(x['signer_id']) for x in counts}
+    missing=[x['name'] for x in signers if int(x['id']) not in have]
+    if missing:
+        flash('Falta colocar al menos un campo Firma para: '+', '.join(missing),'error')
+        return redirect(url_for('signature_fields_page',eid=eid))
+    token=secrets.token_urlsafe(36); digest=hashlib.sha256(token.encode()).hexdigest()
+    with db() as c:
+        c.execute('UPDATE signers SET token_hash=? WHERE id=?',(digest,signers[0]['id']))
+        c.execute("UPDATE envelopes SET status='PENDIENTE' WHERE id=?",(eid,))
+    link=public_base_url()+url_for('sign_document',token=token)
+    session['last_sign_link']={'envelope_id':eid,'url':link,'email':signers[0]['email']}
+    ok,msg=(send_sign_email(signers[0]['email'],signers[0]['name'],env['title'],link,1,env['email_subject'],env['email_message']) if env['signing_mode'] in ('REMOTA','AMBAS') else (False,'Modalidad presencial: no se envió correo automáticamente.'))
+    audit(eid,'SOBRE_ENVIADO',session['user'],msg)
+    flash('Sobre enviado al primer firmante. '+msg, 'error' if not ok else '')
+    return redirect(url_for('envelope_detail',eid=eid))
+
 
 @app.route('/envelope/<eid>/page/<int:page_num>.png')
 @login_required
@@ -563,6 +716,7 @@ def envelope_action(eid,action):
             token=secrets.token_urlsafe(36); digest=hashlib.sha256(token.encode()).hexdigest()
             with db() as c: c.execute('UPDATE signers SET token_hash=? WHERE id=?',(digest,nxt['id']))
             link=public_base_url()+url_for('sign_document',token=token)
+            session['last_sign_link']={'envelope_id':eid,'url':link,'email':nxt['email']}
             ok,msg=send_sign_email(nxt['email'],nxt['name'],env['title'],link,nxt['position'],env['email_subject'],env['email_message'])
             audit(eid,'RECORDATORIO_ENVIADO',session['user'],msg); flash(msg,'error' if not ok else '')
     elif action=='copy':
