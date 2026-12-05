@@ -15,6 +15,7 @@ from html import escape as html_escape
 from flask import Flask, request, redirect, url_for, session, flash, send_file, abort, render_template_string
 from werkzeug.utils import secure_filename
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.middleware.proxy_fix import ProxyFix
 import fitz  # PyMuPDF
 
 APP_DIR = Path(__file__).resolve().parent
@@ -29,14 +30,20 @@ ALLOWED = {'.pdf'}
 APP_SECRET = os.environ.get('AORIX_SECRET_KEY') or os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 ADMIN_USER = os.environ.get('AORIX_ADMIN_USER', 'admin')
 ADMIN_PASSWORD = os.environ.get('AORIX_ADMIN_PASSWORD') or secrets.token_urlsafe(14)
-PUBLIC_BASE_URL = os.environ.get('AORIX_PUBLIC_URL', 'http://127.0.0.1:5000').rstrip('/')
+PUBLIC_BASE_URL = os.environ.get('AORIX_PUBLIC_URL', '').rstrip('/')
 
 app = Flask(__name__)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 app.secret_key = APP_SECRET
 app.config['MAX_CONTENT_LENGTH'] = MAX_MB * 1024 * 1024
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.config['SESSION_COOKIE_SECURE'] = (os.environ.get('AORIX_HTTPS', '0') == '1' or bool(os.environ.get('RENDER')))
+
+
+def public_base_url():
+    """Use configured URL, or infer HTTPS host from Render's proxied request."""
+    return PUBLIC_BASE_URL or request.url_root.rstrip('/')
 
 CSS = '''
 :root{--navy:#0b2744;--blue:#123c62;--pale:#eaf1f8;--green:#198754;--red:#c0392b;--ink:#172b3f;--muted:#64748b}
@@ -53,6 +60,7 @@ input,select,textarea{width:100%;padding:11px;border:1px solid #cbd5e1;border-ra
 BASE = '''<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title }} | GESTIÓN DOCUMENTAL RRHH</title><style>''' + CSS + '''</style></head><body>
 <header><div class="brand">GESTIÓN DOCUMENTAL RRHH <small>GESTIÓN DE DOCUMENTOS Y FIRMAS</small></div><div>{{ header_right|safe }}</div></header>
 {% if nav %}<nav><a href="{{ url_for('dashboard') }}">Panel principal</a><a href="{{ url_for('new_envelope') }}">Enviar a firmar</a><a href="{{ url_for('templates_page') }}">Plantillas</a><a href="{{ url_for('audit_page') }}">Auditoría</a><a href="{{ url_for('folders_page') }}">Carpetas</a><a href="{{ url_for('organizations_page') }}">Organizaciones</a><a href="{{ url_for('workflows_page') }}">Flujos</a><a href="{{ url_for('bulk_page') }}">Envío masivo</a><a href="{{ url_for('powerforms_page') }}">PowerForms</a><a href="{{ url_for('perspectives_page') }}">Perspectivas</a><a href="{{ url_for('settings_page') }}">Administración</a></nav>{% endif %}
+{% if demo_mode %}<div style="background:#fff3cd;color:#664d03;padding:12px 3.5%;font-weight:700">MODO DEMOSTRACIÓN GRATUITA: no cargues contratos ni datos reales. Los archivos y registros pueden perderse al reiniciar o desplegar.</div>{% endif %}
 <main>{% with messages=get_flashed_messages(with_categories=true) %}{% for cat,msg in messages %}<div class="flash {{ 'error' if cat=='error' else '' }}">{{ msg }}</div>{% endfor %}{% endwith %}{{ body|safe }}</main><div class="footer">GESTIÓN DOCUMENTAL RRHH · Prototipo de gestión de firma electrónica · Proteja sus credenciales y documentos</div></body></html>'''
 
 def db():
@@ -99,7 +107,7 @@ def login_required(fn):
 
 def shell(title,body,nav=True):
     right = (f"Conectado: {session.get('user')} · <a style='color:white' href='{url_for('logout')}'>Cerrar sesión</a>" if logged() else '')
-    return render_template_string(BASE,title=title,body=body,nav=nav,header_right=right)
+    return render_template_string(BASE,title=title,body=body,nav=nav,header_right=right, demo_mode=os.environ.get('AORIX_DEMO_MODE','0') == '1')
 
 def save_upload(fileobj,folder):
     if not fileobj or not fileobj.filename: raise ValueError('Selecciona un archivo PDF.')
@@ -248,7 +256,7 @@ def new_envelope():
                     c.execute('INSERT INTO signers(envelope_id,name,email,position,token_hash,status) VALUES(?,?,?,?,?,?)',(eid,name,email,pos,digest,'PENDIENTE'))
                     if pos==1: first_token=token
             audit(eid,'DOCUMENTO_CREADO',session['user'],f'{title}; firmantes={len(signers)}')
-            link=PUBLIC_BASE_URL+url_for('sign_document',token=first_token)
+            link=public_base_url()+url_for('sign_document',token=first_token)
             session['last_sign_link']={'envelope_id':eid,'url':link}
             sent,msg=(send_sign_email(signers[0][1],signers[0][0],title,link,1,subject,custom_message) if signing_mode in ('REMOTA','AMBAS') else (False,'Modalidad presencial: firma desde la estación de RR. HH.'))
             audit(eid,'SOLICITUD_INICIAL_ENVIADA',session['user'],msg)
@@ -350,7 +358,7 @@ def sign_document(token):
                     # Por eso se crea un nuevo token para el siguiente paso y se actualiza su hash.
                     next_token=secrets.token_urlsafe(36); next_hash=hashlib.sha256(next_token.encode()).hexdigest()
                     with db() as c: c.execute('UPDATE signers SET token_hash=? WHERE id=?',(next_hash,nxt['id']))
-                    link=PUBLIC_BASE_URL+url_for('sign_document',token=next_token)
+                    link=public_base_url()+url_for('sign_document',token=next_token)
                     ok,msg=(send_sign_email(nxt['email'],nxt['name'],s['title'],link,nxt['position'],s['email_subject'],s['email_message']) if s['signing_mode'] in ('REMOTA','AMBAS') else (False,'Siguiente firma presencial: ingresar desde el panel de RR. HH.'))
                     audit(s['envelope_id'],'SIGUIENTE_FIRMANTE_NOTIFICADO',s['email'],msg)
                 else:
@@ -517,7 +525,7 @@ def envelope_action(eid,action):
         else:
             token=secrets.token_urlsafe(36); digest=hashlib.sha256(token.encode()).hexdigest()
             with db() as c: c.execute('UPDATE signers SET token_hash=? WHERE id=?',(digest,nxt['id']))
-            link=PUBLIC_BASE_URL+url_for('sign_document',token=token)
+            link=public_base_url()+url_for('sign_document',token=token)
             ok,msg=send_sign_email(nxt['email'],nxt['name'],env['title'],link,nxt['position'],env['email_subject'],env['email_message'])
             audit(eid,'RECORDATORIO_ENVIADO',session['user'],msg); flash(msg,'error' if not ok else '')
     elif action=='copy':
@@ -531,7 +539,7 @@ def envelope_action(eid,action):
                 token=secrets.token_urlsafe(36); digest=hashlib.sha256(token.encode()).hexdigest()
                 c.execute('INSERT INTO signers(envelope_id,name,email,position,token_hash,status) VALUES(?,?,?,?,?,?)',(eid2,x['name'],x['email'],pos,digest,'PENDIENTE'))
                 if pos==1: first=token
-        link=PUBLIC_BASE_URL+url_for('sign_document',token=first)
+        link=public_base_url()+url_for('sign_document',token=first)
         ok,msg=send_sign_email(signers[0]['email'],signers[0]['name'],env['title']+' (copia)',link,1,env['email_subject'],env['email_message'])
         audit(eid2,'ACUERDO_COPIADO',session['user'],msg)
         return redirect(url_for('envelope_detail',eid=eid2))
@@ -622,7 +630,7 @@ def bulk_page():
                     c.execute('''INSERT INTO envelopes(id,title,company,description,original_file,status,created_at,created_by,expires_at,signing_mode,category,batch_id)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',(eid,title+' - '+name,company,'Envío masivo',pdf.name,'PENDIENTE',created,session['user'],expires,'REMOTA','Otros',batch_id))
                     c.execute('INSERT INTO signers(envelope_id,name,email,position,token_hash,status) VALUES(?,?,?,?,?,?)',(eid,name,email,1,digest,'PENDIENTE'))
-                link=PUBLIC_BASE_URL+url_for('sign_document',token=token)
+                link=public_base_url()+url_for('sign_document',token=token)
                 ok,msg=send_sign_email(email,name,title,link,1)
                 audit(eid,'ENVIO_MASIVO',session['user'],msg)
             flash(f'Lote procesado: {len(valid)} acuerdos individuales creados. Revisa la configuración SMTP.')
@@ -652,7 +660,7 @@ def powerforms_page():
     body='<div class="welcome">PowerForms</div><div class="panel"><h2>Formulario público desde plantilla</h2><form method="post"><label>Nombre del formulario</label><input name="name" required><label>Empresa</label><input name="company"><label>Plantilla PDF</label><select name="template_id" required>'
     for t in templates: body+=f"<option value='{t['id']}'>{html_escape(t['name'])}</option>"
     body+='</select><button class="btn primary">Crear enlace público</button></form></div><div class="panel"><table><tr><th>Formulario</th><th>Plantilla</th><th>Enlace público</th></tr>'
-    for f in forms: body+=f"<tr><td>{html_escape(f['name'])}</td><td>{html_escape(f['template_name'])}</td><td><a target='_blank' href='{PUBLIC_BASE_URL}/p/{f['token']}'>Abrir formulario</a></td></tr>"
+    for f in forms: body+=f"<tr><td>{html_escape(f['name'])}</td><td>{html_escape(f['template_name'])}</td><td><a target='_blank' href='{public_base_url()}/p/{f['token']}'>Abrir formulario</a></td></tr>"
     body+='</table><p class="muted small">Formulario público de inicio de solicitud; no incorpora verificación fuerte de identidad.</p></div>'
     return shell('PowerForms',body)
 
@@ -671,7 +679,7 @@ def public_powerform(token):
                 c.execute('''INSERT INTO envelopes(id,title,company,description,original_file,status,created_at,created_by,expires_at,signing_mode,category)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?)''',(eid,p['template_name'],p['company'],'Iniciado desde PowerForm',p['file_name'],'PENDIENTE',created,'PowerForm',expires,'REMOTA','Otros'))
                 c.execute('INSERT INTO signers(envelope_id,name,email,position,token_hash,status) VALUES(?,?,?,?,?,?)',(eid,name,email,1,digest,'PENDIENTE'))
-            link=PUBLIC_BASE_URL+url_for('sign_document',token=token2)
+            link=public_base_url()+url_for('sign_document',token=token2)
             ok,msg=send_sign_email(email,name,p['template_name'],link,1)
             audit(eid,'POWERFORM_INICIADO','PowerForm',msg)
             return shell('Solicitud creada',f"<div class='signbox'><h2>Solicitud registrada</h2><p>Se envió una invitación al correo indicado.</p></div>",False)
